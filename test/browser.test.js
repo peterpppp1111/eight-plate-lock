@@ -1,10 +1,10 @@
 // NODE_PATH=<where playwright is> node test/browser.test.js [folder for pictures]
-// Plays the whole hard mode through the buttons a player has, from an empty table to the win.
+// Plays every level through the buttons a player has, from an empty table to the win.
 const assert = require('assert'), path = require('path'), { chromium } = require('playwright');
 const url = 'file://' + path.resolve(__dirname, '../index.html'), pics = process.argv[2];
 
 function playAll(n) { // runs in the page
-  const $ = id => document.getElementById(id), E = Engine, st = () => Game.state.st, click = id => { if ($(id).disabled) throw Error(id + ' is disabled'); $(id).click(); };
+  const $ = id => document.getElementById(id), E = Game.E, st = () => Game.state.st, click = id => { if ($(id).disabled) throw Error(id + ' is disabled'); $(id).click(); };
   const pad = {}; let presses = 0;
   const select = want => {
     if ($('bMulti').getAttribute('aria-pressed') === 'true') click('bMulti');
@@ -30,7 +30,7 @@ function playAll(n) { // runs in the page
     throw Error('no way for plate ' + i);
   };
   for (const s of E.buildSteps(n)) {
-    if (n) s.from = s.from.map(q => q && { ...q, p: [q.p[0] - 12, q.p[1], q.p[2]] }); // its parts lie far to the right
+    if (n && E.level === 'big') s.from = s.from.map(q => q && { ...q, p: [q.p[0] - 12, q.p[1], q.p[2]] }); // its parts lie far to the right
     s.from.forEach((want, i) => {
       if (!want || st()[i]) return;
       if ($('bMulti').getAttribute('aria-pressed') === 'true') click('bMulti');
@@ -66,7 +66,7 @@ async function finish(p, errs, what) {
 async function handling(b, name, viewport) {
   const { p, errs } = await open(b, viewport, 'no-preference'), shot = shooter(p, name);
   await shot('start');
-  await p.click('#goReal');
+  await p.click('#lv-big');
 
   // Drag a plate with the pointer: it slides the way it is dragged, and stops at a solid plate.
   await p.click('#t0');
@@ -84,7 +84,7 @@ async function handling(b, name, viewport) {
   assert.deepEqual(await pos(4), [1, 0, 5]);
   await drag(4, 5, 5.4); const low = await pos(4); assert(low[2] < 5 && low[2] > 0, 'plate 5 must slide down and then stop, but is at ' + low);
   assert(/擋住/.test(await p.textContent('#msg')));
-  assert.equal(await p.evaluate(() => Engine.clashes(Game.state.st).length), 0);
+  assert.equal(await p.evaluate(() => Game.E.clashes(Game.state.st).length), 0);
   await shot('blocked');
 
   // The game is still there after a reload.
@@ -94,7 +94,7 @@ async function handling(b, name, viewport) {
 
 async function showing(b, name, viewport) {
   const { p, errs } = await open(b, viewport), shot = shooter(p, name), state = () => p.evaluate(() => JSON.stringify(Game.state.st));
-  await p.click('#goReal'); for (const i of [0, 1, 4]) await p.click('#t' + i);
+  await p.click('#lv-big'); for (const i of [0, 1, 4]) await p.click('#t' + i);
   const mine = await state();
 
   // The demonstration runs to its end and leaves the player's game alone.
@@ -104,23 +104,39 @@ async function showing(b, name, viewport) {
   await finish(p, errs, name + ': demonstration passed');
 }
 
-async function winning(b, name, viewport, n) {
-  const { p, errs } = await open(b, viewport), shot = shooter(p, name);
-  await p.click('#goReal');
-  const r = await p.evaluate(playAll, n); assert(r.won, 'the hard mode was not won');
+async function winning(b, name, viewport, level, n = 0) {
+  const { p, errs } = await open(b, viewport), shot = shooter(p, `${name}-${level}${n || ''}`);
+  await p.click('#lv-' + level);
+  const r = await p.evaluate(playAll, n); assert(r.won, level + ' was not won');
   await p.waitForSelector('#win[open]'); await p.waitForTimeout(300); await shot('win');
-  assert(/正式/.test(await p.inputValue('#share')));
+  assert((await p.inputValue('#share')).includes(await p.evaluate(() => Game.E.name)));
+  assert.equal(await p.isVisible('#bNext'), level !== 'big');
   await p.click('#win [data-close]'); await p.waitForTimeout(500); await shot('done');
 
   // Easy mode: plates pass through each other, clashes show, and any fitting layout wins.
-  await p.click('#bMenu'); await p.click('#goGhost');
-  for (let i = 0; i < 8; i++) await p.click('#t' + i);
+  await p.click('#bMenu'); await p.click('#ghostOn'); await shot('menu'); await p.click('#lv-' + level);
+  for (let i = 0; i < await p.evaluate(() => Game.E.COUNT); i++) await p.click('#t' + i);
   await p.waitForTimeout(700); assert(/撞住/.test(await p.textContent('#msg'))); await shot('ghost');
-  await finish(p, errs, `${name}: solution ${n} built by hand, ${JSON.stringify(r)}; easy mode passed`);
+  await finish(p, errs, `${name}: ${level}, solution ${n} built by hand, ${JSON.stringify(r)}; easy mode passed`);
 }
+// A game and best times saved by the first version, which had one puzzle and no levels, still load.
+async function oldSave(b) {
+  const p = await b.newPage({ reducedMotion: 'reduce' }), errs = [], st = Array(8).fill(null); st[2] = { ax: 1, m: true, f: false, p: [3, 0, 2] };
+  p.on('pageerror', e => errs.push(e.message)); await p.route(/fonts\.g/, r => r.abort());
+  await p.addInitScript(v => localStorage.setItem('eight-plate-lock', v), JSON.stringify({ g: { mode: 'real', st, steps: 3, secs: 41, hinted: 0, won: false, started: true }, best: { real: 500 } }));
+  await p.goto(url); await p.waitForTimeout(300);
+  assert.deepEqual(await p.evaluate(() => [Game.state.level, Game.state.st, Game.state.secs >= 41]), ['big', st, true]);
+  await p.click('#bMenu'); assert(/8:20/.test(await p.textContent('#lv-big')));
+  await p.click('#lv-exp'); assert.equal(await p.evaluate(() => document.querySelectorAll('#tray button').length), 6);
+  await finish(p, errs, 'old saved game passed');
+}
+
 (async () => {
   const b = await chromium.launch();
   try { const D = { width: 1100, height: 720 }, P = { width: 390, height: 760 };
-    await Promise.all([handling(b, 'desk', D), handling(b, 'phone', P), showing(b, 'desk', D), showing(b, 'phone', P), winning(b, 'desk', D, 0), winning(b, 'phone', P, 1)]); }
+    const jobs = [() => handling(b, 'desk', D), () => handling(b, 'phone', P), () => showing(b, 'desk', D), () => showing(b, 'phone', P), () => oldSave(b),
+      () => winning(b, 'phone', P, 'easy'), () => winning(b, 'desk', D, 'adv'), () => winning(b, 'phone', P, 'exp'), () => winning(b, 'desk', D, 'big'), () => winning(b, 'phone', P, 'big', 1)];
+    const worker = async () => { while (jobs.length) await jobs.shift()(); };
+    await Promise.all([worker(), worker(), worker(), worker()]); }
   finally { await b.close(); }
 })().catch(e => { console.error(e); process.exit(1); });

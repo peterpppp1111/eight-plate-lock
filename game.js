@@ -1,27 +1,32 @@
 // Drawing, input and the flow of a game. The rules are in engine.js.
 {
-  const E = Engine, $ = id => document.getElementById(id), T = THREE;
+  const $ = id => document.getElementById(id), T = THREE;
   const ZS = 1.42;                       // one cell of height, in cells of length
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const METAL = ['#e9d7b4', '#aebac0', '#cf8d62', '#8fae9b', '#d9b0b0'];   // identical plates share a metal
+  const METAL = ['#e9d7b4', '#aebac0', '#cf8d62', '#8fae9b', '#d9b0b0', '#7f9cc4'];   // identical plates share a metal
   const KEY = 'eight-plate-lock';
-  const empty = () => Array(8).fill(null);
+  const ORDER = ['easy', 'adv', 'exp', 'big'];
+  let E = Engines.make('easy');          // the rules of the level on the table
+  const empty = () => Array(E.COUNT).fill(null);
 
-  let g = { mode: 'real', st: empty(), steps: 0, secs: 0, hinted: 0, won: false, started: false };
-  let best = {}, undo = [], sel = [], multi = false, demo = null, attract = false, last = null;
-  try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (s.g && s.g.st.length === 8) g = s.g; best = s.best || {}; } catch (e) { /* storage is optional */ }
+  let g = { level: 'easy', mode: 'real', st: empty(), steps: 0, secs: 0, hinted: 0, won: false, started: false };
+  let best = {}, undo = [], sel = [], multi = false, demo = null, attract = false, last = null, steps = [], demoTimer = 0;
+  try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); 
+    if (s.g) { const v = { level: 'big', ...s.g }; if (ORDER.includes(v.level) && v.st.length === 2 * Engines.LEVELS[v.level].size) g = v; } // games saved before there were levels are the big one
+    for (const k in s.best || {}) best[k.includes(':') ? k : 'big:' + k] = s.best[k]; } catch (e) { /* storage is optional */ }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ g, best })); } catch (e) { /* same */ } };
   const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   const names = a => a.map(i => i + 1).join('、') + ' 號';
-  const ghost = () => g.mode === 'ghost';
+  const ghost = () => g.mode === 'ghost', slot = () => g.level + ':' + g.mode;
+  const nice = (l, m) => { const v = Engines.LEVELS[l]; return `${v.size}×${v.size} ${v.name}${m === 'ghost' ? '・穿透練習' : ''}`; };
 
   // ---- one outline for both the flat drawings and the solid plates (y up, u right) ----
   function outline(s, H) {
-    const p = [], h = H / 4, r = .45, top = [], bot = [];
+    const p = [], h = H / 4, r = .45, top = [], bot = [], L = 2 * s.length + 1;
     s.forEach((d, k) => (d > 0 ? top : bot).push([2 * k + 1, Math.abs(d) * h]));
     p.push(['M', r, 0]);
     for (const [u, d] of bot) p.push(['L', u, 0], ['L', u, d - .2], ['Q', u, d, u + .2, d], ['L', u + .8, d], ['Q', u + 1, d, u + 1, d - .2], ['L', u + 1, 0]);
-    p.push(['L', 9 - r, 0], ['Q', 9, 0, 9, r], ['L', 9, H - r], ['Q', 9, H, 9 - r, H]);
+    p.push(['L', L - r, 0], ['Q', L, 0, L, r], ['L', L, H - r], ['Q', L, H, L - r, H]);
     for (const [u, d] of top.reverse()) p.push(['L', u + 1, H], ['L', u + 1, H - d + .2], ['Q', u + 1, H - d, u + .8, H - d], ['L', u + .2, H - d], ['Q', u, H - d, u, H - d + .2], ['L', u, H]);
     p.push(['L', r, H], ['Q', 0, H, 0, H - r], ['L', 0, r], ['Q', 0, 0, r, 0]);
     return p;
@@ -29,7 +34,7 @@
   function svg(i, m = false, f = false) {
     const H = 4 * ZS, y = v => +(H - v).toFixed(2);
     const d = outline(E.slots(i, m, f), H).map(c => c[0] + (c[0] === 'Q' ? `${c[1]} ${y(c[2])} ${c[3]} ${y(c[4])}` : `${c[1]} ${y(c[2])}`)).join('');
-    return `<svg viewBox="0 0 9 ${H}" aria-hidden="true"><path d="${d}Z" fill="${METAL[E.KIND[i]]}"/></svg>`;
+    return `<svg viewBox="0 0 ${E.LONG} ${H}" aria-hidden="true"><path d="${d}Z" fill="${METAL[E.KIND[i]]}"/></svg>`;
   }
 
   // ---- scene ----
@@ -55,32 +60,32 @@
   Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 120 });
   scene.add(sun, sun.target);
 
-  const mesh = E.PLATES.map((s, i) => {
+  let mesh = [];
+  const build = () => E.PLATES.map((s, i) => {
     const H = 4 * ZS, sh = new T.Shape(), b = .07, dz = .84;
     for (const c of outline(s, H)) c[0] === 'M' ? sh.moveTo(c[1], c[2]) : c[0] === 'L' ? sh.lineTo(c[1], c[2]) : sh.quadraticCurveTo(c[1], c[2], c[3], c[4]);
     const geo = new T.ExtrudeGeometry(sh, { depth: dz - 2 * b, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 2, curveSegments: 5 });
-    geo.translate(-4.5, -H / 2, -(dz - 2 * b) / 2);
+    geo.translate(-E.LONG / 2, -H / 2, -(dz - 2 * b) / 2);
     const m = new T.Mesh(geo, new T.MeshStandardMaterial({ color: METAL[E.KIND[i]], metalness: .5, roughness: .42, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 }));
     m.castShadow = m.receiveShadow = true; m.userData = { i, flash: 0 };
     const line = new T.LineSegments(new T.EdgesGeometry(geo, 28), new T.LineBasicMaterial({ color: '#ffffff' }));
     line.visible = false; m.add(line); m.userData.line = line; m.visible = false; scene.add(m);
     return m;
   });
-  const frame = new T.Group(); // the target: a brass frame with the eight lanes marked
-  {
-    const v = [], H = 4 * ZS, L = (a, b) => v.push(...a, ...b);
-    for (const y of [0, H]) { L([0, y, 0], [9, y, 0]); L([9, y, 0], [9, y, 9]); L([9, y, 9], [0, y, 9]); L([0, y, 9], [0, y, 0]); }
-    for (const [x, z] of [[0, 0], [9, 0], [9, 9], [0, 9]]) L([x, 0, z], [x, H, z]);
-    for (const a of [1, 2, 3, 4, 5, 6, 7, 8]) { L([a, 0, 0], [a, 0, 9]); L([0, 0, a], [9, 0, a]); }
-    const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(v, 3));
-    frame.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: '#d5b679', transparent: true, opacity: .45 }))); scene.add(frame);
+  const frame = new T.LineSegments(new T.BufferGeometry(), new T.LineBasicMaterial({ color: '#d5b679', transparent: true, opacity: .45 })); scene.add(frame);
+  function drawFrame() { // the target: a brass frame with the lanes marked
+    const v = [], H = 4 * ZS, W = E.LONG, L = (a, b) => v.push(...a, ...b);
+    for (const y of [0, H]) { L([0, y, 0], [W, y, 0]); L([W, y, 0], [W, y, W]); L([W, y, W], [0, y, W]); L([0, y, W], [0, y, 0]); }
+    for (const [x, z] of [[0, 0], [W, 0], [W, W], [0, W]]) L([x, 0, z], [x, H, z]);
+    for (let a = 1; a < W; a++) { L([a, 0, 0], [a, 0, W]); L([0, 0, a], [W, 0, a]); }
+    const geo = new T.BufferGeometry(); frame.geometry.dispose(); frame.geometry = geo; geo.setAttribute('position', new T.Float32BufferAttribute(v, 3));
   }
   const bad = new T.InstancedMesh(new T.BoxGeometry(1.04, ZS + .04, 1.04), new T.MeshBasicMaterial({ color: '#ff2a36', transparent: true, opacity: .75, depthTest: false }), 256);
   bad.count = 0; bad.frustumCulled = false; bad.renderOrder = 5; scene.add(bad);
 
   const X = new T.Vector3(1, 0, 0), Y = new T.Vector3(0, 1, 0);
   function poseOf(q) {
-    const c = q.ax ? [q.p[0] + .5, q.p[1] + 4.5] : [q.p[0] + 4.5, q.p[1] + .5];
+    const c = q.ax ? [q.p[0] + .5, q.p[1] + E.LONG / 2] : [q.p[0] + E.LONG / 2, q.p[1] + .5];
     const r = new T.Quaternion().setFromAxisAngle(Y, q.ax ? -Math.PI / 2 : 0);
     if (q.m) r.multiply(new T.Quaternion().setFromAxisAngle(Y, Math.PI));
     if (q.f) r.multiply(new T.Quaternion().setFromAxisAngle(X, Math.PI));
@@ -90,7 +95,7 @@
   const eye = { ...HOME }, look = { c: new T.Vector3(4.5, 4, 4.5), r: 10 }, aim = { c: look.c.clone(), r: 10 };
   const shown = () => demo ? demo.st : attract ? E.solved(0).st : g.st;
   function refit() { // keep the frame and every plate in the picture
-    const b = g.won && !demo && !attract ? new T.Box3() : new T.Box3(new T.Vector3(0, 0, 0), new T.Vector3(9, 4 * ZS, 9));
+    const b = g.won && !demo && !attract ? new T.Box3() : new T.Box3(new T.Vector3(0, 0, 0), new T.Vector3(E.LONG, 4 * ZS, E.LONG));
     for (const q of shown()) if (q) {
       const k = E.box(q);
       b.expandByPoint(new T.Vector3(k[0][0], k[2][0] * ZS, k[1][0])); b.expandByPoint(new T.Vector3(k[0][1] + 1, (k[2][1] + 1) * ZS, k[1][1] + 1));
@@ -152,7 +157,7 @@
     document.body.classList.toggle('showing', !!demo);
     stat(); wake();
   }
-  const stat = () => { $('stat').textContent = demo ? '示範中' : `${ghost() ? '入門' : '正式'}・${clock(g.secs)}・${g.steps} 步`; };
+  const stat = () => { $('stat').textContent = demo ? '示範中' : `${clock(g.secs)}・${g.steps} 步`; $('lvl').textContent = attract ? '' : nice(g.level, g.mode); };
   const say = t => { $('msg').textContent = t; };
   function idle() {
     const n = E.placed(g.st).length, c = ghost() ? E.clashes(g.st).length : 0;
@@ -192,7 +197,7 @@
   }
   function add(i) {
     const st = g.st.slice(), on = E.placed(st).map(j => st[j]);
-    const free = ax => [1, 3, 5, 7].find(l => !on.some(q => q.ax === ax && q.p[1 - ax] === l));
+    const free = ax => E.LANES.find(l => !on.some(q => q.ax === ax && q.p[1 - ax] === l));
     const ax = free(0) ? 0 : 1, l = free(ax) || 1;
     st[i] = { ax, m: false, f: false, p: ax ? [l, 0, 0] : [0, l, 0] };
     sel = [i]; const crossing = !E.apart(st, sel);
@@ -231,46 +236,57 @@
     last = null; idle(); paint();
   }
   function linkAll() { if (sel.length) { sel = E.linked(g.st, sel); last = null; idle(); paint(); } }
-  function fresh(mode) {
-    g = { mode, st: empty(), steps: 0, secs: 0, hinted: 0, won: false, started: true };
-    undo = []; sel = []; multi = false; last = null; demo = null; attract = false; $('out').innerHTML = '';
-    refit(); idle(); paint(); save();
+  // Put a level's plates on the table: its rules, its shapes and its buttons.
+  function load(level) {
+    E = Engines.make(level); steps = E.buildSteps(0);
+    for (const m of mesh) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); m.userData.line.geometry.dispose(); m.userData.line.material.dispose(); }
+    mesh = build(); drawFrame();
+    $('name').textContent = E.SIZE === 3 ? '六板鎖' : '八板鎖';
+    $('tray').className = 'n' + E.COUNT;
+    $('tray').innerHTML = E.PLATES.map((_, i) => `<button id="t${i}">${svg(i)}<span>${i + 1}</span></button>`).join('');
+    E.PLATES.forEach((_, i) => { $('t' + i).onclick = () => pick(i); });
+  }
+  function fresh(level, mode) {
+    clearTimeout(demoTimer); demo = null; sel = [];
+    if (level !== E.level) load(level);
+    g = { level, mode, st: empty(), steps: 0, secs: 0, hinted: 0, won: false, started: true };
+    undo = []; multi = false; last = null; attract = false; $('out').innerHTML = '';
+    refit(); look.c.copy(aim.c); look.r = aim.r; idle(); paint(); save();
   }
 
   // ---- finishing ----
   function win(f) {
     g.won = true; sel = []; refit();
-    const mode = ghost() ? '入門' : '正式', real = [0, 1].some(n => { const s = E.solved(n).st; return E.layoutOf(s, E.finished(s)) === E.layoutOf(g.st, f); });
-    const old = best[g.mode], rec = !g.hinted && (!old || g.secs < old); if (rec) best[g.mode] = g.secs;
-    $('winP').textContent = `${mode}模式，用時 ${clock(g.secs)}，${g.steps} 步。` + (rec ? '這是你的最佳時間。' : best[g.mode] ? `你的最佳時間是 ${clock(best[g.mode])}。` : '')
-      + (ghost() ? (real ? '你找到的正是真正組得起來的 2 種之一，去正式模式試試把它滑進去。' : '不過這個排法放得下，卻滑不進去。正式模式要找另外的排法。') : '');
+    const mode = nice(g.level, g.mode), real = E.fits === E.builds || E.SOLUTIONS.some((_, n) => { const s = E.solved(n).st; return E.layoutOf(s, E.finished(s)) === E.layoutOf(g.st, f); });
+    const old = best[slot()], rec = !g.hinted && (!old || g.secs < old); if (rec) best[slot()] = g.secs;
+    $('winP').textContent = `${mode}，用時 ${clock(g.secs)}，${g.steps} 步。` + (rec ? '這是你的最佳時間。' : best[slot()] ? `你的最佳時間是 ${clock(best[slot()])}。` : '')
+      + (ghost() ? (real ? '這個排法真的組得起來，關掉穿透，試試把它滑進去。' : '不過這個排法放得下，卻滑不進去。關掉穿透後要找另外的排法。') : '');
     let url = ''; try { if (self === top && location.protocol === 'https:') url = '\n' + location.href.split('#')[0]; } catch (e) { /* framed */ }
-    $('share').value = `八板鎖（${mode}）\n${clock(g.secs)}・${g.steps} 步${g.hinted ? '・用過提示' : ''}，到你了${url}`;
+    $('share').value = `${$('name').textContent}（${mode}）\n${clock(g.secs)}・${g.steps} 步${g.hinted ? '・用過提示' : ''}，到你了${url}`;
+    const nx = ORDER[ORDER.indexOf(g.level) + 1]; $('bNext').hidden = !nx || ghost(); if (nx) $('bNext').textContent = `挑戰 ${nice(nx)}`;
     paint(); save(); say('完成'); setTimeout(() => { if (g.won) $('win').showModal(); }, calm ? 0 : 900);
   }
 
   // ---- hints and the demonstration ----
   function hint(n) {
     g.hinted = Math.max(g.hinted, n); save();
-    const { st, who } = E.solved(0), R = who.slice(0, 4), C = who.slice(4);
+    const { st, who } = E.solved(0), R = who.slice(0, E.SIZE), C = who.slice(E.SIZE), set = L => `<div class="set" style="--n:${E.SIZE}">${L.map(cell).join('')}</div>`, lanes = n > 1 ? `，由第 1 格到第 ${E.SIZE} 格` : '';
     if (n === 3) return startDemo();
     const cell = i => `<div>${n > 1 ? svg(i, st[i].m, st[i].f) : svg(i)}${i + 1} 號</div>`;
-    $('out').innerHTML = `<h3>一個方向${n > 1 ? '，由第 1 格到第 4 格' : ''}</h3><div class="set">${R.map(cell).join('')}</div><h3>另一個方向${n > 1 ? '，由第 1 格到第 4 格' : ''}</h3><div class="set">${C.map(cell).join('')}</div>`
-      + (n > 1 ? '<p>圖中左邊是對方第 1 格那邊。</p>' : '<p>同色的兩塊完全一樣，可以對調。</p>');
+    $('out').innerHTML = `<h3>一個方向${lanes}</h3>${set(R)}<h3>另一個方向${lanes}</h3>${set(C)}`
+      + (n > 1 ? '<p>圖中左邊是對方第 1 格那邊。</p>' : new Set(E.KIND).size < E.COUNT ? '<p>同色的兩塊完全一樣，可以對調。</p>' : '') + (E.builds > 1 ? `<p>這是 ${E.builds} 種組法的其中一種。</p>` : '');
   }
-  const ALL = E.buildSteps(0);
   function startDemo() {
     $('hint').close(); demo = { n: 0, st: empty(), sel: [] }; showDemo(0); refit(); look.c.copy(aim.c); look.r = aim.r; paint(true);
   }
   function dirWord(d) { return d === 4 ? '向上' : d === 5 ? '向下' : '橫向'; }
-  let demoTimer = 0;
   function showDemo(n) {
     clearTimeout(demoTimer);
-    const fwd = n === demo.n + 1, s = ALL[n - 1]; demo.n = n; demo.sel = s ? s.sel : [];
+    const fwd = n === demo.n + 1, s = steps[n - 1]; demo.n = n; demo.sel = s ? s.sel : [];
     const end = () => { if (!demo) return; demo.st = s ? s.to : empty(); refit(); paint(!fwd); };
     if (fwd && s.enters) { demo.st = s.from; refit(); paint(); demoTimer = setTimeout(end, calm ? 0 : 650); } else end();
-    $('demoText').textContent = !s ? `共 ${ALL.length} 步，由空桌開始。` : `第 ${n}／${ALL.length} 步：${names(s.sel)}${dirWord(s.dir)}滑${s.enters ? '入' : ` ${s.n} 格`}${n === ALL.length ? '，完成。' : '。'}`;
-    $('dPrev').disabled = n === 0; $('dNext').disabled = n === ALL.length; say('');
+    $('demoText').textContent = !s ? `共 ${steps.length} 步，由空桌開始。` : `第 ${n}／${steps.length} 步：${names(s.sel)}${dirWord(s.dir)}滑${s.enters ? '入' : ` ${s.n} 格`}${n === steps.length ? '，完成。' : '。'}`;
+    $('dPrev').disabled = n === 0; $('dNext').disabled = n === steps.length; say('');
   }
   function quitDemo() { clearTimeout(demoTimer); demo = null; refit(); idle(); paint(true); }
 
@@ -352,21 +368,29 @@
     });
   }
   PAD.forEach((b, n) => { $('p' + n).onclick = () => step(dirOf(b)); });
-  $('tray').innerHTML = E.PLATES.map((_, i) => `<button id="t${i}">${svg(i)}<span>${i + 1}</span></button>`).join('');
-  E.PLATES.forEach((_, i) => { $('t' + i).onclick = () => pick(i); });
   const on = (id, f) => { $(id).onclick = f; };
   on('bRot', () => turn('rot')); on('bEnd', () => turn('end')); on('bFlip', () => turn('flip')); on('bSide', side);
   on('bMulti', () => { multi = !multi; if (!multi) sel = sel.slice(-1); paint(); say(multi ? '多選：逐塊點，加入或移除' : '已關閉多選'); });
   on('bLink', linkAll); on('bBack', back); on('bUndo', undoOne);
   on('view', () => { Object.assign(eye, HOME); refit(); placeCam(); labelPad(); wake(); });
   on('bHint', () => { if (!demo) $('hint').showModal(); });
-  on('bMenu', () => { if (demo) quitDemo(); $('goBack').hidden = !g.started || g.won; $('start').showModal(); });
+  on('bMenu', () => { if (demo) quitDemo(); $('goBack').hidden = !g.started || g.won; menu(); $('start').showModal(); });
+  function menu() {
+    const m = $('ghostOn').getAttribute('aria-pressed') === 'true' ? 'ghost' : 'real', want = ORDER.find(l => !best[l + ':real']) || 'big';
+    ORDER.forEach(l => {
+      const v = Engines.LEVELS[l], b = best[l + ':' + m];
+      $('lv-' + l).className = l === want ? 'go' : '';
+      $('lv-' + l).querySelector('small').textContent = b !== undefined ? `最佳 ${clock(b)}` : m === 'ghost' ? `${v.fits} 種排法` : v.builds === v.fits ? '逐塊放就可以' : `${v.fits} 選 ${v.builds}`;
+    });
+  }
+  ORDER.forEach(l => on('lv-' + l, () => { $('start').close(); fresh(l, $('ghostOn').getAttribute('aria-pressed') === 'true' ? 'ghost' : 'real'); }));
+  on('ghostOn', () => { $('ghostOn').setAttribute('aria-pressed', $('ghostOn').getAttribute('aria-pressed') !== 'true'); menu(); });
+  on('bNext', () => { $('win').close(); fresh(ORDER[ORDER.indexOf(g.level) + 1], 'real'); });
   on('goBack', () => { attract = false; $('start').close(); refit(); idle(); paint(true); });
-  on('goReal', () => { $('start').close(); fresh('real'); }); on('goGhost', () => { $('start').close(); fresh('ghost'); });
   on('goHelp', () => $('help').showModal());
   on('h1', () => hint(1)); on('h2', () => hint(2)); on('h3', () => hint(3));
   on('dPrev', () => showDemo(demo.n - 1)); on('dNext', () => showDemo(demo.n + 1)); on('dQuit', quitDemo);
-  on('bAgain', () => { $('win').close(); fresh(g.mode); });
+  on('bAgain', () => { $('win').close(); fresh(g.level, g.mode); });
   on('bCopy', async () => {
     try { await navigator.clipboard.writeText($('share').value); $('bCopy').textContent = '已複製'; }
     catch (e) { $('share').select(); $('bCopy').textContent = '請手動複製上面的文字'; }
@@ -380,7 +404,7 @@
     if (demo) { if (k === 'arrowright' && !$('dNext').disabled) showDemo(demo.n + 1); if (k === 'arrowleft' && demo.n) showDemo(demo.n - 1); return; }
     const m = { arrowup: 2, arrowdown: 3, arrowleft: 0, arrowright: 5, w: 1, s: 4 };
     if (k in m) { e.preventDefault(); return step(dirOf(PAD[m[k]])); }
-    if (k >= '1' && k <= '8') return pick(k - 1);
+    if (k >= '1' && k <= String(E.COUNT)) return pick(k - 1);
     ({ r: () => turn('rot'), e: () => turn('end'), f: () => turn('flip'), z: undoOne, delete: back, backspace: back }[k] || (() => {}))();
   });
   $('crosses').innerHTML = [[[3, -1], '一上一下，深度加起來夠 4 格：扣得齊平'], [[2, -1], '加起來不夠 4 格：會凸出來'], [[2, 2], '坑口同一個方向：扣不到']].map(([[a, b], t], n) => {
@@ -392,8 +416,8 @@
   // ---- start ----
   function resize() { ren.setSize(stage.clientWidth, stage.clientHeight, false); placeCam(); wake(); }
   const sizer = new ResizeObserver(resize); sizer.observe(stage);
-  attract = !g.started || g.won; refit(); look.c.copy(aim.c); look.r = aim.r;
+  load(g.level); attract = !g.started || g.won; refit(); look.c.copy(aim.c); look.r = aim.r;
   resize(); labelPad(); idle(); paint(true);
-  if (attract) { say(''); $('start').showModal(); }
-  window.Game = { get state() { return g; }, onScreen, at, mesh, get sel() { return sel; }, get still() { return !running; } }; // for the browser test
+  if (attract) { say(''); menu(); $('start').showModal(); }
+  window.Game = { get state() { return g; }, get E() { return E; }, onScreen, at, get sel() { return sel; }, get still() { return !running; } }; // for the browser test
 }

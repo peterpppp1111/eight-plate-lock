@@ -1,21 +1,51 @@
-// Rules of the puzzle, with no drawing code. Works in the browser (window.Engine) and in Node.
+// Rules of the puzzle, with no drawing code. Works in the browser (window.Engines) and in Node.
+// Engines.make(level) gives the rules for one level: size n means n plates each way, n slots in each.
 //
-// Every plate is a grid of cells: 9 long, 1 thick, 4 high. The slots sit at u = 1, 3, 5, 7.
+// Every plate is a grid of cells: 2n + 1 long, 1 thick, 4 high. The slots sit at u = 1, 3, 5, ...
 // A slot is a signed depth in quarters of the plate's height: +3 opens at the top, -3 at the bottom.
 //
 // A pose is {ax, m, f, p}: ax 0 lies along x, 1 along y; m = turned end for end; f = upside down;
 // p = [x, y, z] of the lowest corner. A plate still in the tray has the pose null.
 (function (root) {
   'use strict';
-  const PLATES = [
-    [-3, 3, -2, 2], [-3, 3, -2, 2],
-    [-3, 2, 2, 2], [-3, 2, 2, 2],
-    [-3, -2, 3, 2], [-3, -2, 3, 2],
-    [-3, -1, -2, 1], [-3, 3, 2, 2],
-  ];
-  const KIND = [0, 0, 1, 1, 2, 2, 3, 4]; // plates of one kind are identical
+  // fits: layouts whose slots all match, counted without turned copies of the same block.
+  // builds: how many of those can really be put together by straight slides. Both come from a full search.
+  // A solution's steps take the block apart: [places (rows first, then columns), direction, cells or 0 = all the way out].
+  const LEVELS = {
+    easy: { size: 3, name: '初級', fits: 10, builds: 10,
+      plates: [[-3, -3, -3], [-3, -2, -3], [-3, -2, -2], [-3, -2, -1], [-2, 2, -2], [-2, 2, -1]],
+      solutions: [{ rows: [[-3, -3, -3], [-2, 2, -2], [-3, -2, -3]], cols: [[1, 2, 3], [1, -2, 2], [2, 2, 3]],
+        steps: [[[0], 4, 0], [[2], 4, 0], [[4], 4, 0], [[1], 4, 0], [[3], 4, 0]] }] },
+    adv: { size: 3, name: '進階', fits: 22, builds: 1,
+      plates: [[-3, -3, 2], [-3, -3, 3], [-3, -1, 3], [-3, 3, -1], [-2, 1, -1], [-2, 2, -2]],
+      solutions: [{ rows: [[-3, -3, 2], [3, 3, -3], [1, -1, 2]], cols: [[3, -1, -3], [1, -3, 3], [-2, 2, -2]],
+        steps: [[[0, 3, 5], 4, 1], [[1, 3, 5], 4, 2], [[1, 2, 4, 5], 2, 0], [[2], 4, 1], [[2], 0, 0], [[4], 4, 0], [[1], 4, 0], [[0], 4, 0]] }] },
+    exp: { size: 3, name: '專家', fits: 75, builds: 1,
+      plates: [[-3, -3, 2], [-3, -3, 2], [-3, -2, 2], [-3, -2, 3], [-2, 2, 1], [-2, 3, 1]],
+      solutions: [{ rows: [[-3, -3, 2], [-2, 2, 1], [3, 2, -3]], cols: [[1, 3, -2], [2, -2, -3], [-3, -3, 2]],
+        steps: [[[2], 4, 1], [[0, 4, 5], 4, 2], [[1, 4], 4, 1], [[1], 0, 0], [[0], 4, 1], [[3], 4, 2], [[3], 2, 0], [[2], 4, 2], [[0, 2, 5], 4, 1], [[2, 4], 2, 0], [[4], 4, 0], [[5], 4, 0]] }] },
+    big: { size: 4, name: '原版', fits: 188, builds: 2,
+      plates: [[-3, 3, -2, 2], [-3, 3, -2, 2], [-3, 2, 2, 2], [-3, 2, 2, 2], [-3, -2, 3, 2], [-3, -2, 3, 2], [-3, -1, -2, 1], [-3, 3, 2, 2]],
+      solutions: [
+    { rows: [[-3, -2, 3, 2], [3, -3, -2, -2], [-2, -2, -2, 3], [2, 3, -2, -3]],
+      cols: [[3, -3, 2, -2], [3, 1, 2, -1], [-3, 2, 2, 2], [-2, 2, -3, 3]],
+      steps: [[[1, 2], 4, 1], [[1, 2, 5], 4, 1], [[1, 2, 4, 7], 4, 2], [[0, 1, 2, 3, 4, 5, 7], 4, 2],
+        [[2, 3, 7], 2, 0], [[3], 4, 0], [[7], 4, 0], [[0, 1, 4, 6], 4, 0], [[6], 4, 3], [[6], 0, 0], [[0], 4, 0], [[4], 4, 0]] },
+    { rows: [[-3, -2, 3, 2], [1, -2, -1, -3], [-2, -2, -2, 3], [2, 3, -2, -3]],
+      cols: [[3, -3, 2, -2], [2, 2, 2, -3], [-3, 3, 2, 2], [-2, 2, -3, 3]],
+      steps: [[[2], 4, 2], [[2, 4, 7], 4, 1], [[1, 2, 4, 7], 4, 1], [[0, 1, 2, 3, 4, 7], 4, 2], [[0, 4, 6], 0, 4],
+        [[6], 4, 0], [[1, 2, 3, 5, 7], 0, 0], [[1], 4, 0], [[5], 4, 3], [[2, 3, 7], 0, 0], [[3], 4, 0], [[7], 4, 0], [[0], 4, 0]] },
+      ] },
+  };
   const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
   const FAR = 40;
+
+  function make(level) {
+  const { size: SIZE, plates: PLATES, solutions: SOLUTIONS } = LEVELS[level];
+  const COUNT = 2 * SIZE, END = 2 * SIZE, LONG = END + 1, ALL = PLATES.map((_, i) => i);
+  const LANES = Array.from({ length: SIZE }, (_, k) => 2 * k + 1);
+  const shape = s => [s, s.slice().reverse()].flatMap(t => [String(t), String(t.map(v => -v))]).sort()[0];
+  const kinds = [...new Set(PLATES.map(shape))], KIND = PLATES.map(p => kinds.indexOf(shape(p))); // plates of one kind are identical
 
   function slots(i, m, f) {
     const s = PLATES[i].map(v => (f ? -v : v));
@@ -26,7 +56,7 @@
     const k = i + '|' + q.ax + (q.m ? 1 : 0) + (q.f ? 1 : 0);
     if (cache[k]) return cache[k];
     const s = slots(i, q.m, q.f), out = [];
-    for (let u = 0; u < 9; u++) for (let z = 0; z < 4; z++) {
+    for (let u = 0; u < LONG; u++) for (let z = 0; z < 4; z++) {
       if (u & 1) { const d = s[u >> 1]; if (d > 0 ? z >= 4 - d : z < -d) continue; }
       out.push(q.ax ? [0, u, z] : [u, 0, z]);
     }
@@ -35,7 +65,7 @@
   function solid(i, q, x, y, z) { // is the cell filled by plate i in pose q?
     const u = q.ax ? y - q.p[1] : x - q.p[0], w = q.ax ? x - q.p[0] : y - q.p[1];
     z -= q.p[2];
-    if (w !== 0 || u < 0 || u > 8 || z < 0 || z > 3) return false;
+    if (w !== 0 || u < 0 || u > END || z < 0 || z > 3) return false;
     if (!(u & 1)) return true;
     const d = slots(i, q.m, q.f)[u >> 1];
     return d > 0 ? z < 4 - d : z >= -d;
@@ -52,7 +82,7 @@
   }
   function box(q) {
     const [x, y, z] = q.p;
-    return [[x, x + (q.ax ? 0 : 8)], [y, y + (q.ax ? 8 : 0)], [z, z + 3]];
+    return [[x, x + (q.ax ? 0 : END)], [y, y + (q.ax ? END : 0)], [z, z + 3]];
   }
   const touch = (a, b) => { const A = box(a), B = box(b); return A.every((r, k) => r[0] <= B[k][1] && B[k][0] <= r[1]); };
   const shift = (q, d, n) => ({ ...q, p: q.p.map((v, k) => v + d[k] * n) });
@@ -100,16 +130,16 @@
       return out;
     }
     const a0 = qs.find(q => !q.ax), a1 = qs.find(q => q.ax);
-    const near = v => (v >= 0 && v <= 8 ? 0 : v - 1);
+    const near = v => (v >= 0 && v <= END ? 0 : v - 1);
     const tx = a0 ? a0.p[0] : near(Math.min(...qs.map(q => q.p[0])));
     const ty = a1 ? a1.p[1] : near(Math.min(...qs.map(q => q.p[1])));
     const zs = qs.map(q => q.p[2]), zz = Math.min(...zs) + Math.max(...zs);
     sel.forEach((i, n) => {
       const q = qs[n], x = q.p[0] - tx, y = q.p[1] - ty, z = q.p[2];
       let r;
-      if (kind === 'rot') r = q.ax ? { ax: 0, m: !q.m, f: q.f, p: [-y, x, z] } : { ax: 1, m: q.m, f: q.f, p: [8 - y, x, z] };
-      else if (kind === 'end') r = { ...q, m: !q.m, p: q.ax ? [8 - x, -y, z] : [-x, 8 - y, z] };
-      else r = q.ax ? { ...q, m: !q.m, f: !q.f, p: [x, -y, zz - z] } : { ...q, f: !q.f, p: [x, 8 - y, zz - z] };
+      if (kind === 'rot') r = q.ax ? { ax: 0, m: !q.m, f: q.f, p: [-y, x, z] } : { ax: 1, m: q.m, f: q.f, p: [END - y, x, z] };
+      else if (kind === 'end') r = { ...q, m: !q.m, p: q.ax ? [END - x, -y, z] : [-x, END - y, z] };
+      else r = q.ax ? { ...q, m: !q.m, f: !q.f, p: [x, -y, zz - z] } : { ...q, f: !q.f, p: [x, END - y, zz - z] };
       r.p = [r.p[0] + tx, r.p[1] + ty, r.p[2]];
       out[i] = r;
     });
@@ -128,8 +158,8 @@
   // The finished block, wherever it stands. Returns {rows, cols} of plate numbers, or null.
   function finished(st) {
     if (st.some(q => !q)) return null;
-    const a = [0, 1, 2, 3, 4, 5, 6, 7], R = a.filter(i => !st[i].ax), C = a.filter(i => st[i].ax);
-    if (R.length !== 4) return null;
+    const R = ALL.filter(i => !st[i].ax), C = ALL.filter(i => st[i].ax);
+    if (R.length !== SIZE) return null;
     const [X, z] = [st[R[0]].p[0], st[0].p[2]], Y = st[C[0]].p[1];
     if (st.some(q => q.p[2] !== z) || R.some(i => st[i].p[0] !== X) || C.some(i => st[i].p[1] !== Y)) return null;
     R.sort((i, j) => st[i].p[1] - st[j].p[1]); C.sort((i, j) => st[i].p[0] - st[j].p[0]);
@@ -147,26 +177,14 @@
   }
   const layoutOf = (st, fin) => canon(...[fin.rows, fin.cols].map(L => L.map(i => slots(i, st[i].m, st[i].f))));
 
-  // The only two layouts, of the 188 that fit, that can really be put together by sliding.
-  // steps take the block apart: [plates (0-3 rows, 4-7 columns), direction, cells or 0 = all the way out].
-  const SOLUTIONS = [
-    { rows: [[-3, -2, 3, 2], [3, -3, -2, -2], [-2, -2, -2, 3], [2, 3, -2, -3]],
-      cols: [[3, -3, 2, -2], [3, 1, 2, -1], [-3, 2, 2, 2], [-2, 2, -3, 3]],
-      steps: [[[1, 2], 4, 1], [[1, 2, 5], 4, 1], [[1, 2, 4, 7], 4, 2], [[0, 1, 2, 3, 4, 5, 7], 4, 2],
-        [[2, 3, 7], 2, 0], [[3], 4, 0], [[7], 4, 0], [[0, 1, 4, 6], 4, 0], [[6], 4, 3], [[6], 0, 0], [[0], 4, 0], [[4], 4, 0]] },
-    { rows: [[-3, -2, 3, 2], [1, -2, -1, -3], [-2, -2, -2, 3], [2, 3, -2, -3]],
-      cols: [[3, -3, 2, -2], [2, 2, 2, -3], [-3, 3, 2, 2], [-2, 2, -3, 3]],
-      steps: [[[2], 4, 2], [[2, 4, 7], 4, 1], [[1, 2, 4, 7], 4, 1], [[0, 1, 2, 3, 4, 7], 4, 2], [[0, 4, 6], 0, 4],
-        [[6], 4, 0], [[1, 2, 3, 5, 7], 0, 0], [[1], 4, 0], [[5], 4, 3], [[2, 3, 7], 0, 0], [[3], 4, 0], [[7], 4, 0], [[0], 4, 0]] },
-  ];
   function solved(n) { // the finished block of solution n as a state, plus which plate fills each place
-    const sol = SOLUTIONS[n], st = Array(8).fill(null), who = [];
+    const sol = SOLUTIONS[n], st = Array(COUNT).fill(null), who = [];
     [...sol.rows, ...sol.cols].forEach((want, k) => {
       const key = String(want);
-      find: for (let i = 0; i < 8; i++) if (!st[i]) for (const f of [false, true]) for (const m of [false, true])
+      find: for (let i = 0; i < COUNT; i++) if (!st[i]) for (const f of [false, true]) for (const m of [false, true])
         if (String(slots(i, m, f)) === key) {
-          const l = 2 * (k % 4) + 1;
-          st[i] = { ax: k < 4 ? 0 : 1, m, f, p: k < 4 ? [0, l, 0] : [l, 0, 0] };
+          const l = 2 * (k % SIZE) + 1;
+          st[i] = { ax: k < SIZE ? 0 : 1, m, f, p: k < SIZE ? [0, l, 0] : [l, 0, 0] };
           who[k] = i; break find;
         }
     });
@@ -175,7 +193,7 @@
   // Frames that build solution n from an empty table: {sel, dir, n, from, to}; from and to are states.
   function buildSteps(n) {
     let { st, who } = solved(n);
-    let groups = [[0, 1, 2, 3, 4, 5, 6, 7]];
+    let groups = [ALL.slice()];
     const out = [];
     for (const [places, dir, dist] of SOLUTIONS[n].steps) {
       const sel = places.map(k => who[k]).sort(), far = dir === 4 ? 8 : 12, after = move(st, sel, dir, dist || far);
@@ -192,7 +210,10 @@
     return out.reverse();
   }
 
-  root.Engine = { PLATES, KIND, DIRS, SOLUTIONS, slots, box, touch, placed, blockers, move, isFree, clashes, linked,
+  return { ...LEVELS[level], level, SIZE, COUNT, LONG, LANES, PLATES, KIND, DIRS, SOLUTIONS, slots, box, touch, placed, blockers, move, isFree, clashes, linked,
     turn, hover, apart, finished, canon, layoutOf, solved, buildSteps };
-  if (typeof module !== 'undefined') module.exports = root.Engine;
+  }
+
+  root.Engines = { LEVELS, make };
+  if (typeof module !== 'undefined') module.exports = root.Engines;
 })(typeof window !== 'undefined' ? window : globalThis);
