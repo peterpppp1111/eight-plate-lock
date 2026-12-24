@@ -33,15 +33,16 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
 #tray{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 #tray.n6{grid-template-columns:repeat(3,minmax(0,1fr))}
 #tray button{display:flex;align-items:center;gap:6px;padding:3px 8px;justify-content:center;font-size:14px;font-weight:700}
+#tray em{font-style:normal;background:var(--metal);color:#1a1712;border-radius:4px;padding:0 5px;line-height:1.4}#tray em:empty{display:none}
 #tray svg{height:32px;flex:0 1 auto}
 #tray .on{background:none;border-style:dashed}
 #tray .on svg{opacity:.35}
 #tray .sel{border:2px solid #fff;border-style:solid}
 #ctl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px}
 #pad{display:grid;grid-template-columns:repeat(3,46px);gap:4px}
-#pad button{padding:0;height:46px;display:grid;place-items:center}
+#pad button{padding:0;min-height:46px;display:grid;place-items:center}
 #pad svg{width:24px;height:24px}
-#acts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+#acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 #acts button{padding:2px;font-size:14px;line-height:1.2;height:46px}
 #demo{display:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:center}
 #demo p{grid-column:1/-1;margin:0;font-size:15px;min-height:3.2em}#demo button{padding:4px}
@@ -67,7 +68,7 @@ dialog .row small{display:block;font-size:14px;font-weight:400;opacity:.85}
  header{grid-column:1/-1}
  #dock{align-content:start;gap:16px;overflow:auto}
  #tray,#tray.n6{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#tray button{min-height:66px;font-size:16px}#tray svg{height:46px}
- #ctl{grid-template-columns:minmax(0,1fr);gap:16px}#pad{grid-template-columns:repeat(3,1fr)}#acts{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#acts button{font-size:15px}
+ #ctl{grid-template-columns:minmax(0,1fr);gap:16px}#pad{grid-template-columns:repeat(3,1fr)}#acts{gap:8px}#acts button{font-size:15px}
  #demo{grid-template-columns:1fr 1fr}
  h1{font-size:32px}
  #start{margin:auto 24px auto auto;width:460px}#start::backdrop{background:linear-gradient(90deg,#0000 45%,#000a)}
@@ -94,8 +95,9 @@ dialog .row small{display:block;font-size:14px;font-weight:400;opacity:.85}
   <div id="ctl">
     <div id="pad" aria-label="移動"></div>
     <div id="acts">
-      <button id="bRot">轉 90°</button><button id="bEnd">左右反</button><button id="bFlip">上下反</button><button id="bSide">換上／下面</button>
-      <button id="bMulti" aria-pressed="false">多選</button><button id="bLink">選相扣</button><button id="bBack">收回</button><button id="bUndo">還原</button>
+      <button id="bRot">轉 90°</button><button id="bEnd">左右反</button><button id="bFlip">上下反</button>
+      <button id="bMulti" aria-pressed="false">多選</button><button id="bGroup">組合</button><button id="bLink">選整疊</button>
+      <button id="bSide">換上下</button><button id="bBack">收回</button><button id="bUndo">還原</button>
     </div>
   </div>
   <div id="demo"><p id="demoText"></p><button id="dPrev">上一步</button><button id="dNext" class="go">下一步</button><button id="dQuit">返回我的局</button></div>
@@ -103,7 +105,7 @@ dialog .row small{display:block;font-size:14px;font-weight:400;opacity:.85}
 
 <dialog id="start">
   <h2>橫直相扣，砌成一格</h2>
-  <p>把開了坑的金屬板滑入對方的坑，砌成一塊完全齊平的格子磚。「75 選 1」即是放得下的排法有 75 種，真正滑得入去的只有 1 種。</p>
+  <p>把開了坑的金屬板滑入對方的坑，砌成一塊完全齊平的格子磚。板會互相擋住，所以要想好擺法，也要想好次序。</p>
   <div class="pick">
     <h3>3×3，六塊板</h3>
     <div><button id="lv-easy">初級<small></small></button><button id="lv-adv">進階<small></small></button><button id="lv-exp">專家<small></small></button></div>
@@ -122,9 +124,9 @@ dialog .row small{display:block;font-size:14px;font-weight:400;opacity:.85}
   <p>每塊板有三或四條坑，坑口向上或向下，深 1、2 或 3 格（板高 4 格）。橫板與直板在每個相交位都要對扣。</p>
   <div class="cross" id="crosses"></div>
   <p><b>移動：</b>拖動板，它會沿你拖的方向一格一格滑；或者選好板再按箭嘴。拖空白位轉視角，雙指或滾輪縮放。</p>
-  <p><b>一齊移動：</b>開「多選」逐塊點，或者按「選相扣」揀起整組。這個很重要：除了 3×3 初級，有些板要先扣成一組，再整組滑入去，單靠逐塊放是砌不成的。</p>
-  <p><b>轉向：</b>板抽得出來才可以轉、反或收回。「換上／下面」會把抽得出的板搬到其他板的另一邊。</p>
-  <p><b>鍵盤：</b>數字鍵選板，方向鍵平移，W／S 上下，R 轉，E 左右反，F 上下反，Z 還原，Delete 收回。</p>
+  <p><b>一齊移動：</b>開「多選」逐塊點，選好後可以一齊移動。想一直綁在一起，就按「組合」，之後拖其中一塊，整組都會跟着走；再按「拆開組」就分開。「選整疊」會幫你選起所有跟這塊板互相扣住的板。這個很重要：除了 3×3 初級，有些板要先扣成一組，再整組滑入去，單靠逐塊放是砌不成的。</p>
+  <p><b>轉向：</b>板抽得出來才可以轉、反或收回。「換上下」會把抽得出的板搬到其他板的另一邊。</p>
+  <p><b>鍵盤：</b>數字鍵選板，方向鍵平移，W／S 上下，R 轉，E 左右反，F 上下反，G 組合，Z 還原，Delete 收回。</p>
   <p id="credit">4×4 原版的靈感來自節目《魔鬼的計謀》（The Devil's Plan）其中一個遊戲。3×3 三級為自行設計。本遊戲為愛好者製作，與節目無關。</p>
   <div class="row"><button class="go" data-close>明白</button></div>
 </dialog>

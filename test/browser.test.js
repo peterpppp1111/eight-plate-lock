@@ -87,9 +87,24 @@ async function handling(b, name, viewport) {
   assert.equal(await p.evaluate(() => Game.E.clashes(Game.state.st).length), 0);
   await shot('blocked');
 
+  // Tie plates 1, 2 and 5 into a group: picking or dragging one moves all; undo, saving and untying work.
+  const at = () => p.evaluate(() => Game.state.st.map(q => q && q.p.join()));
+  await p.click('#t0'); assert(await p.isDisabled('#bGroup'));
+  await p.click('#bMulti'); await p.click('#t1'); await p.click('#t4'); await p.click('#bGroup');
+  await p.click('#t2'); await p.click('#t1'); assert.deepEqual(await p.evaluate(() => Game.sel), [0, 1, 4]);
+  await shot('group'); await p.click('#t2');
+  const from = await at(); await drag(0, 4, 2); const to = await at();
+  assert.deepEqual(to.map((v, i) => v !== from[i]), from.map((v, i) => [0, 1, 4].includes(i)));
+  await p.click('#bUndo'); assert.deepEqual(await at(), from);
+  await p.reload(); await p.click('#t4'); assert.deepEqual(await p.evaluate(() => Game.sel), [0, 1, 4]);
+  await p.click('#bMulti'); await p.click('#t2'); assert.equal(await p.textContent('#bGroup'), '組合');
+  await p.click('#t0'); assert.deepEqual(await p.evaluate(() => Game.sel), [2]); await p.click('#bMulti');
+  await p.click('#t0'); assert.equal(await p.textContent('#bGroup'), '拆開組'); await p.click('#bGroup');
+  await p.click('#t0'); assert.deepEqual(await p.evaluate(() => Game.sel), [0]);
+
   // The game is still there after a reload.
   await p.reload(); assert.deepEqual(await pos(4), low);
-  await finish(p, errs, name + ': dragging, blocking and saving passed');
+  await finish(p, errs, name + ': dragging, blocking, grouping and saving passed');
 }
 
 async function showing(b, name, viewport) {

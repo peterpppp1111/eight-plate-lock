@@ -9,11 +9,12 @@
   let E = Engines.make('easy');          // the rules of the level on the table
   const empty = () => Array(E.COUNT).fill(null);
 
-  let g = { level: 'easy', mode: 'real', st: empty(), steps: 0, secs: 0, hinted: 0, won: false, started: false };
+  let g = { level: 'easy', mode: 'real', st: empty(), grp: empty(), steps: 0, secs: 0, hinted: 0, won: false, started: false };
   let best = {}, undo = [], sel = [], multi = false, demo = null, attract = false, last = null, steps = [], demoTimer = 0;
   try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); 
     if (s.g) { const v = { level: 'big', ...s.g }; if (ORDER.includes(v.level) && v.st.length === 2 * Engines.LEVELS[v.level].size) g = v; } // games saved before there were levels are the big one
     for (const k in s.best || {}) best[k.includes(':') ? k : 'big:' + k] = s.best[k]; } catch (e) { /* storage is optional */ }
+  g.grp = g.grp || empty();              // grp[i]: the number of the group that plate i is in, or null
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ g, best })); } catch (e) { /* same */ } };
   const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   const names = a => a.map(i => i + 1).join('、') + ' 號';
@@ -130,6 +131,22 @@
   }
   const wake = () => { if (!running) { running = true; prev = performance.now(); requestAnimationFrame(tick); } };
 
+  // ---- groups: plates that the player has tied together are picked and moved as one ----
+  const team = i => (g.grp[i] ? g.st.map((q, j) => (q && g.grp[j] === g.grp[i] ? j : -1)).filter(j => j >= 0) : [i]);
+  const whole = a => [...new Set(a.flatMap(team))].sort();
+  const tied = () => sel.length > 1 && !!g.grp[sel[0]] && sel.every(i => g.grp[i] === g.grp[sel[0]]);
+  const letter = n => String.fromCharCode(64 + n);
+  const snap = () => JSON.stringify([g.st, g.grp]);
+  function bind() {
+    if (g.won || demo) return;
+    if (tied()) { const l = letter(g.grp[sel[0]]); sel.forEach(i => { g.grp[i] = null; }); say(`已拆開 ${l} 組`); }
+    else if (sel.length > 1) {
+      let n = 1; while (g.grp.some((v, i) => v === n && !sel.includes(i))) n++;
+      sel.forEach(i => { g.grp[i] = n; }); multi = false; say(`${names(sel)}已組成 ${letter(n)} 組，拖任何一塊都會一齊移動`);
+    } else return say('先選兩塊或以上，再按「組合」');
+    last = null; paint(); save();
+  }
+
   // ---- what is on the screen follows the state ----
   function paint(snap) {
     const st = shown();
@@ -148,11 +165,13 @@
     frame.visible = !attract && !(g.won && !demo);
     $('tray').querySelectorAll('button').forEach((b, i) => {
       b.classList.toggle('on', !!g.st[i]); b.classList.toggle('sel', sel.includes(i));
-      b.setAttribute('aria-label', `${i + 1} 號板，${g.st[i] ? '在桌上' : '未放'}`);
+      b.lastChild.textContent = g.grp[i] ? letter(g.grp[i]) : '';
+      b.setAttribute('aria-label', `${i + 1} 號板，${g.st[i] ? '在桌上' : '未放'}${g.grp[i] ? `，${letter(g.grp[i])} 組` : ''}`);
     });
     const none = !sel.length || g.won;
     for (const id of ['bRot', 'bEnd', 'bFlip', 'bSide', 'bBack', 'bLink']) $(id).disabled = none;
     $('pad').querySelectorAll('button').forEach(b => { b.disabled = none; });
+    $('bGroup').textContent = tied() ? '拆開組' : '組合'; $('bGroup').disabled = g.won || sel.length < 2;
     $('bUndo').disabled = !undo.length || g.won; $('bMulti').setAttribute('aria-pressed', multi);
     document.body.classList.toggle('showing', !!demo);
     stat(); wake();
@@ -161,14 +180,14 @@
   const say = t => { $('msg').textContent = t; };
   function idle() {
     const n = E.placed(g.st).length, c = ghost() ? E.clashes(g.st).length : 0;
-    say(g.won ? '完成' : !n ? '點一塊板放上桌' : c ? '紅色的位置互相撞住了' : !sel.length ? `已放 ${n} 塊，點板來選取` : `已選 ${names(sel)}`);
+    say(g.won ? '完成' : !n ? '點一塊板放上桌' : c ? '紅色的位置互相撞住了' : !sel.length ? `已放 ${n} 塊，點板來選取` : `已選 ${names(sel)}${tied() ? `（${letter(g.grp[sel[0]])} 組）` : sel.length > 1 ? '，按「組合」可以綁在一起' : ''}`);
   }
   setInterval(() => { if (g.started && !g.won && !demo && !document.hidden && !document.querySelector('dialog[open]')) { g.secs++; stat(); if (g.secs % 5 === 0) save(); } }, 1000);
 
   // ---- changes to the game; every one goes through commit, so every one can be undone ----
   function remember(tag) {
     if (tag && tag === last) return;
-    undo.push(JSON.stringify(g.st)); if (undo.length > 400) undo.shift();
+    undo.push(snap()); if (undo.length > 400) undo.shift();
     g.steps++; last = tag;
   }
   function commit(st, tag) { remember(tag); g.st = st; after(); }
@@ -190,7 +209,7 @@
   }
   function step(dir) {
     if (!sel.length || g.won || demo) return;
-    const was = JSON.stringify(g.st); if (!slide(dir)) return;
+    const was = snap(); if (!slide(dir)) return;
     const tag = sel + '>' + dir;
     if (tag !== last) { undo.push(was); g.steps++; last = tag; }
     after();
@@ -224,18 +243,19 @@
     const top = Math.min(...sel.map(i => g.st[i].p[2])) > Math.max(...rest.map(j => g.st[j].p[2])) + 3;
     commit(E.hover(g.st, sel, top ? -1 : 1));
   }
-  function back() { if (loose('收回')) { const s = sel; sel = []; commit(g.st.map((q, i) => (s.includes(i) ? null : q))); } }
+  function back() { if (loose('收回')) { const s = sel; sel = []; remember(); s.forEach(i => { g.grp[i] = null; }); g.st = g.st.map((q, i) => (s.includes(i) ? null : q)); after(); } }
   function undoOne() {
     if (!undo.length || g.won || demo) return;
-    g.st = JSON.parse(undo.pop()); sel = sel.filter(i => g.st[i]); last = null; g.steps++; after();
+    const [st, grp] = JSON.parse(undo.pop()); // groups stay as they are, but a plate that comes back rejoins its own
+    g.grp = g.grp.map((v, i) => (!st[i] ? null : g.st[i] ? v : grp[i])); g.st = st; sel = sel.filter(i => g.st[i]); last = null; g.steps++; after();
   }
   function pick(i) {
     if (g.won || demo) return;
     if (!g.st[i]) return add(i);
-    sel = multi ? (sel.includes(i) ? sel.filter(j => j !== i) : [...sel, i].sort()) : [i];
+    const t = team(i); sel = !multi ? t : sel.includes(i) ? sel.filter(j => !t.includes(j)) : whole([...sel, i]);
     last = null; idle(); paint();
   }
-  function linkAll() { if (sel.length) { sel = E.linked(g.st, sel); last = null; idle(); paint(); } }
+  function linkAll() { if (sel.length) { sel = whole(E.linked(g.st, sel)); last = null; idle(); paint(); if (sel.length === 1) say(`${names(sel)}沒有扣住其他板`); } }
   // Put a level's plates on the table: its rules, its shapes and its buttons.
   function load(level) {
     E = Engines.make(level); steps = E.buildSteps(0);
@@ -243,13 +263,13 @@
     mesh = build(); drawFrame();
     $('name').textContent = E.SIZE === 3 ? '六板鎖' : '八板鎖';
     $('tray').className = 'n' + E.COUNT;
-    $('tray').innerHTML = E.PLATES.map((_, i) => `<button id="t${i}">${svg(i)}<span>${i + 1}</span></button>`).join('');
+    $('tray').innerHTML = E.PLATES.map((_, i) => `<button id="t${i}">${svg(i)}<span>${i + 1}</span><em></em></button>`).join('');
     E.PLATES.forEach((_, i) => { $('t' + i).onclick = () => pick(i); });
   }
   function fresh(level, mode) {
     clearTimeout(demoTimer); demo = null; sel = [];
     if (level !== E.level) load(level);
-    g = { level, mode, st: empty(), steps: 0, secs: 0, hinted: 0, won: false, started: true };
+    g = { level, mode, st: empty(), grp: empty(), steps: 0, secs: 0, hinted: 0, won: false, started: true };
     undo = []; multi = false; last = null; attract = false; $('out').innerHTML = '';
     refit(); look.c.copy(aim.c); look.r = aim.r; idle(); paint(); save();
   }
@@ -327,7 +347,7 @@
       drag.moved = true; eye.az -= (e.clientX - drag.x) * .008; eye.el = Math.max(-1.45, Math.min(1.45, eye.el + (e.clientY - drag.y) * .008));
       drag.x = e.clientX; drag.y = e.clientY; labelPad(); wake(); return;
     }
-    if (!drag.moved) { drag.moved = true; drag.was = JSON.stringify(g.st); if (!sel.includes(drag.i)) sel = multi ? [...sel, drag.i].sort() : [drag.i]; idle(); paint(); }
+    if (!drag.moved) { drag.moved = true; drag.was = snap(); if (!sel.includes(drag.i)) sel = whole(multi ? [...sel, drag.i] : [drag.i]); idle(); paint(); }
     for (let n = 0; n < 12; n++) {
       const vx = e.clientX - drag.x, vy = e.clientY - drag.y, len = Math.hypot(vx, vy); let top = 0, dir = -1;
       for (let d = 0; d < 6; d++) {
@@ -343,7 +363,7 @@
   });
   function drop(e) {
     pts.delete(e.pointerId); const d = drag; drag = null; if (!d) return;
-    if (d.was && d.was !== JSON.stringify(g.st)) { undo.push(d.was); g.steps++; last = null; after(); if (d.stuck && !g.won) say(d.stuck); return; }
+    if (d.was && d.was !== snap()) { undo.push(d.was); g.steps++; last = null; after(); if (d.stuck && !g.won) say(d.stuck); return; }
     if (!d.moved && e.type === 'pointerup' && !demo) { if (d.i >= 0) pick(d.i); else if (!multi) { sel = []; idle(); paint(); } }
     wake();
   }
@@ -370,17 +390,17 @@
   PAD.forEach((b, n) => { $('p' + n).onclick = () => step(dirOf(b)); });
   const on = (id, f) => { $(id).onclick = f; };
   on('bRot', () => turn('rot')); on('bEnd', () => turn('end')); on('bFlip', () => turn('flip')); on('bSide', side);
-  on('bMulti', () => { multi = !multi; if (!multi) sel = sel.slice(-1); paint(); say(multi ? '多選：逐塊點，加入或移除' : '已關閉多選'); });
-  on('bLink', linkAll); on('bBack', back); on('bUndo', undoOne);
+  on('bMulti', () => { multi = !multi; if (!multi && !tied()) sel = whole(sel.slice(-1)); paint(); say(multi ? '多選：逐塊點，加入或移除' : '已關閉多選'); });
+  on('bLink', linkAll); on('bGroup', bind); on('bBack', back); on('bUndo', undoOne);
   on('view', () => { Object.assign(eye, HOME); refit(); placeCam(); labelPad(); wake(); });
   on('bHint', () => { if (!demo) $('hint').showModal(); });
   on('bMenu', () => { if (demo) quitDemo(); $('goBack').hidden = !g.started || g.won; menu(); $('start').showModal(); });
   function menu() {
     const m = $('ghostOn').getAttribute('aria-pressed') === 'true' ? 'ghost' : 'real', want = ORDER.find(l => !best[l + ':real']) || 'big';
     ORDER.forEach(l => {
-      const v = Engines.LEVELS[l], b = best[l + ':' + m];
+      const b = best[l + ':' + m];
       $('lv-' + l).className = l === want ? 'go' : '';
-      $('lv-' + l).querySelector('small').textContent = b !== undefined ? `最佳 ${clock(b)}` : m === 'ghost' ? `${v.fits} 種排法` : v.builds === v.fits ? '逐塊放就可以' : `${v.fits} 選 ${v.builds}`;
+      $('lv-' + l).querySelector('small').textContent = b !== undefined ? `最佳 ${clock(b)}` : { easy: '新手先玩', adv: '要動腦筋', exp: '非常難', big: '八塊板，更複雜' }[l];
     });
   }
   ORDER.forEach(l => on('lv-' + l, () => { $('start').close(); fresh(l, $('ghostOn').getAttribute('aria-pressed') === 'true' ? 'ghost' : 'real'); }));
@@ -405,7 +425,7 @@
     const m = { arrowup: 2, arrowdown: 3, arrowleft: 0, arrowright: 5, w: 1, s: 4 };
     if (k in m) { e.preventDefault(); return step(dirOf(PAD[m[k]])); }
     if (k >= '1' && k <= String(E.COUNT)) return pick(k - 1);
-    ({ r: () => turn('rot'), e: () => turn('end'), f: () => turn('flip'), z: undoOne, delete: back, backspace: back }[k] || (() => {}))();
+    ({ r: () => turn('rot'), e: () => turn('end'), f: () => turn('flip'), g: bind, z: undoOne, delete: back, backspace: back }[k] || (() => {}))();
   });
   $('crosses').innerHTML = [[[3, -1], '一上一下，深度加起來夠 4 格：扣得齊平'], [[2, -1], '加起來不夠 4 格：會凸出來'], [[2, 2], '坑口同一個方向：扣不到']].map(([[a, b], t], n) => {
     const top = a, low = Math.abs(b), bar = (x, y, h, c) => `<rect x="${x}" y="${y}" width="14" height="${h}" fill="${c}"/>`;
